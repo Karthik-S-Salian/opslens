@@ -7,16 +7,16 @@ x-api-env: &api-env
   S3_ENDPOINT_URL: http://s3:8333
   S3_PUBLIC_ENDPOINT_URL: http://localhost:8333
   API_TOKEN: dev-token
-  # Local Ollama by default; for a hosted OpenAI-compatible provider set LLM_PROVIDER=openai,
-  # LLM_BASE_URL and LLM_API_KEY here (and optionally EMBED_BASE_URL / EMBED_API_KEY).
-  LLM_PROVIDER: ${LLM_PROVIDER:-ollama}
-  OLLAMA_URL: http://host.docker.internal:11434
+  LLM_PROVIDER: ${LLM_PROVIDER:-openai}
+  OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
   LLM_BASE_URL: ${LLM_BASE_URL:-}
   LLM_API_KEY: ${LLM_API_KEY:-}
   EMBED_BASE_URL: ${EMBED_BASE_URL:-}
   EMBED_API_KEY: ${EMBED_API_KEY:-}
-  CHAT_MODEL: ${CHAT_MODEL:-qwen3:8b}
-  EMBED_MODEL: ${EMBED_MODEL:-bge-m3}
+  CHAT_MODEL: ${CHAT_MODEL:-}
+  EMBED_MODEL: ${EMBED_MODEL:-}
+  EMBED_DIM: ${EMBED_DIM:-1024}
+  EMBED_DIMENSIONS: ${EMBED_DIMENSIONS:-false}
   S3_ACCESS_KEY: opslens
   S3_SECRET_KEY: opslens123
   S3_BUCKET: opslens

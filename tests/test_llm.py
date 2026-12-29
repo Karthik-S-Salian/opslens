@@ -105,7 +105,7 @@ async def test_openai_embed_sorts_by_index():
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.url.path.endswith("/embeddings")
         payload = json.loads(request.content)
-        assert payload == {"model": "test-embed", "input": ["a", "b"]}
+        assert payload == {"model": "test-embed", "input": ["a", "b"], "dimensions": 4}
         return httpx.Response(
             200,
             json={
@@ -117,10 +117,29 @@ async def test_openai_embed_sorts_by_index():
         )
 
     http = httpx.AsyncClient(base_url="https://llm.test/v1", transport=httpx.MockTransport(handler))
-    llm = OpenAICompatLLM(http, http, "test-model", "test-embed")
+    llm = OpenAICompatLLM(http, http, "test-model", "test-embed", embed_dim=4)
 
     assert await llm.embed(["a", "b"]) == [[1.0, 1.0], [2.0, 2.0]]
     await llm.aclose()
+
+
+def test_build_llm_requires_models_and_base_url():
+    from opslens.agent.llm import build_llm
+    from opslens.config import Settings
+
+    try:
+        build_llm(Settings(chat_model="m", embed_model="e", llm_base_url=""))
+    except ValueError as exc:
+        assert "LLM_BASE_URL" in str(exc)
+    else:
+        raise AssertionError("expected missing LLM_BASE_URL to fail")
+
+    try:
+        build_llm(Settings(chat_model="", embed_model="", llm_base_url="https://x"))
+    except ValueError as exc:
+        assert "CHAT_MODEL" in str(exc)
+    else:
+        raise AssertionError("expected missing models to fail")
 
 
 def test_psycopg_dsn_strips_asyncpg_driver():

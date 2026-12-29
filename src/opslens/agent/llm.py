@@ -168,11 +168,13 @@ class OpenAICompatLLM:
         embed_http: httpx.AsyncClient,
         chat_model: str,
         embed_model: str,
+        embed_dim: int | None = None,
     ) -> None:
         self.http = http
         self.embed_http = embed_http
         self.chat_model = chat_model
         self.embed_model = embed_model
+        self.embed_dim = embed_dim
 
     async def chat(
         self, messages: Sequence[dict[str, Any]], tools: Sequence[dict[str, Any]]
@@ -244,9 +246,10 @@ class OpenAICompatLLM:
     async def embed(self, texts: Sequence[str]) -> list[list[float]]:
         if not texts:
             return []
-        resp = await self.embed_http.post(
-            "/embeddings", json={"model": self.embed_model, "input": list(texts)}
-        )
+        payload: dict[str, Any] = {"model": self.embed_model, "input": list(texts)}
+        if self.embed_dim:
+            payload["dimensions"] = self.embed_dim
+        resp = await self.embed_http.post("/embeddings", json=payload)
         resp.raise_for_status()
         data = resp.json().get("data") or []
         data.sort(key=lambda item: item.get("index", 0))
@@ -259,6 +262,8 @@ class OpenAICompatLLM:
 
 
 def build_llm(settings: Settings) -> LLM:
+    if not settings.chat_model or not settings.embed_model:
+        raise ValueError("CHAT_MODEL and EMBED_MODEL must be set")
     if settings.llm_provider.lower() in {"openai", "openai-compatible", "compat"}:
         base = settings.llm_base_url.rstrip("/")
         if not base:
@@ -280,7 +285,13 @@ def build_llm(settings: Settings) -> LLM:
                 headers=embed_headers,
                 timeout=_timeout(settings.llm_timeout_seconds),
             )
-        return OpenAICompatLLM(http, embed_http, settings.chat_model, settings.embed_model)
+        return OpenAICompatLLM(
+            http,
+            embed_http,
+            settings.chat_model,
+            settings.embed_model,
+            embed_dim=settings.embed_dim if settings.embed_dimensions else None,
+        )
     return OllamaLLM(
         httpx.AsyncClient(
             base_url=settings.ollama_url, timeout=_timeout(settings.llm_timeout_seconds)

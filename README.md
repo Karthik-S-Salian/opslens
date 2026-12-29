@@ -19,7 +19,7 @@ incident ──► agent loop ──► tools ──► VictoriaLogs
 ## Quick start
 
 ```bash
-cp .env.example .env    # set LLM_PROVIDER=openai, LLM_BASE_URL, LLM_API_KEY, CHAT_MODEL, EMBED_MODEL
+cp .env.example .env    # set LLM_BASE_URL, LLM_API_KEY, CHAT_MODEL, EMBED_MODEL
 docker compose up --build -d
 open http://localhost:8000
 ```
@@ -77,14 +77,15 @@ All endpoints except `/healthz` need `Authorization: Bearer <API_TOKEN>`.
 | `S3_ENDPOINT_URL` | `http://localhost:8333` | internal endpoint |
 | `S3_PUBLIC_ENDPOINT_URL` | same | reachable from client; used for signing |
 | `S3_BUCKET` | `opslens` | created at startup |
-| `LLM_PROVIDER` | provider | set `openai` for an OpenAI-compatible API |
+| `LLM_PROVIDER` | `openai` | or `ollama` for local |
 | `LLM_BASE_URL` | empty | provider base URL |
 | `LLM_API_KEY` | empty | bearer token |
 | `EMBED_BASE_URL` | `LLM_BASE_URL` | optional separate embeddings endpoint |
 | `EMBED_API_KEY` | `LLM_API_KEY` | optional separate embeddings key |
-| `CHAT_MODEL` | `qwen3:8b` | |
-| `EMBED_MODEL` | `bge-m3` | must return 1024 dims |
-| `EMBED_DIM` | `1024` | checked before insert |
+| `CHAT_MODEL` | required | tool-calling chat model |
+| `EMBED_MODEL` | required | must return `EMBED_DIM` dimensions |
+| `EMBED_DIM` | `1024` | must match `doc_chunks.embedding` |
+| `EMBED_DIMENSIONS` | `false` | send `dimensions=EMBED_DIM` to `/embeddings` |
 | `CHECKPOINT_POOL_SIZE` | `5` | psycopg pool size for LangGraph checkpoints |
 
 ## Tests

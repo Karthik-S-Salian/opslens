@@ -22,16 +22,18 @@ class Settings(BaseSettings):
     # Auth: static bearer token for v1 (empty string disables the check).
     api_token: str = "dev-token"
 
-    # "ollama" for local Ollama, "openai" for any OpenAI-compatible provider.
-    llm_provider: str = "ollama"
+    # "openai" for any OpenAI-compatible provider, "ollama" for local Ollama.
+    llm_provider: str = "openai"
     ollama_url: str = "http://localhost:11434"
     llm_base_url: str = ""
     llm_api_key: str = ""
     embed_base_url: str | None = None
     embed_api_key: str | None = None
-    chat_model: str = "qwen3:8b"
-    embed_model: str = "bge-m3"
+    chat_model: str = ""
+    embed_model: str = ""
     embed_dim: int = 1024
+    # Send `dimensions=EMBED_DIM` to /embeddings (supported by text-embedding-3-* and similar).
+    embed_dimensions: bool = False
     llm_timeout_seconds: float = 300.0
 
     # Per-run budget, enforced by the agent loop.
