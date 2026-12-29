@@ -9,9 +9,9 @@ from __future__ import annotations
 import asyncio
 import hashlib
 
-import httpx
 from sqlalchemy import text
 
+from opslens.agent.llm import build_llm
 from opslens.config import get_settings
 from opslens.ingest.docs import chunk
 from opslens.store.resources import Resources
@@ -88,6 +88,7 @@ Check pool metrics and pg_stat_activity first.
 async def main() -> None:
     settings = get_settings()
     resources = Resources.build(settings)
+    llm = build_llm(settings)
     documents = [
         ("runbooks/payment.md", "runbook", "Payment Service Runbook", "payment", PAYMENT_RUNBOOK),
         (
@@ -99,95 +100,89 @@ async def main() -> None:
         ),
     ]
     try:
-        async with httpx.AsyncClient(base_url=settings.ollama_url, timeout=120) as ollama:
-            for source_key, kind, title, service, content in documents:
-                pieces = chunk(content)
-                embeddings = (
-                    await ollama.post(
-                        "/api/embed", json={"model": settings.embed_model, "input": pieces}
-                    )
-                ).json()["embeddings"]
-                assert len(embeddings[0]) == settings.embed_dim, (
-                    f"{settings.embed_model} returns {len(embeddings[0])} dims,"
-                    f" schema expects {settings.embed_dim}"
-                )
+        for source_key, kind, title, service, content in documents:
+            pieces = chunk(content)
+            embeddings = await llm.embed(pieces)
+            assert len(embeddings[0]) == settings.embed_dim, (
+                f"{settings.embed_model} returns {len(embeddings[0])} dims,"
+                f" schema expects {settings.embed_dim}"
+            )
 
-                digest = hashlib.sha256(content.encode()).hexdigest()
-                async with resources.db.begin() as conn:
-                    document_id = (
-                        await conn.execute(
-                            text(
-                                """
-                                INSERT INTO documents (org_id, kind, title, service, source_key, metadata)
-                                VALUES (:org, :kind, :title, :service, :key, CAST(:meta AS jsonb))
-                                ON CONFLICT (org_id, source_key) DO UPDATE SET title = EXCLUDED.title
-                                RETURNING id
-                                """
-                            ),
-                            {
-                                "org": settings.org_id,
-                                "kind": kind,
-                                "title": title,
-                                "service": service,
-                                "key": source_key,
-                                "meta": f'{{"sha256":"{digest}"}}',
-                            },
-                        )
-                    ).scalar_one()
-                    await conn.execute(
-                        text("DELETE FROM doc_chunks WHERE document_id = :id"), {"id": document_id}
-                    )
-                    for index, (piece, embedding) in enumerate(
-                        zip(pieces, embeddings, strict=True)
-                    ):
-                        await conn.execute(
-                            text(
-                                """
-                                INSERT INTO doc_chunks
-                                    (document_id, org_id, chunk_index, content, embedding)
-                                VALUES (:doc, :org, :idx, :content, CAST(:vec AS halfvec))
-                                """
-                            ),
-                            {
-                                "doc": document_id,
-                                "org": settings.org_id,
-                                "idx": index,
-                                "content": piece,
-                                "vec": "[" + ",".join(f"{v:.6f}" for v in embedding) + "]",
-                            },
-                        )
-                print(f"seeded {kind}: {title} ({len(pieces)} chunks)")
-
-            # Deployments make the "did this start after a release?" question answerable.
-            now_deploys = [
-                ("payment", "prod", "1.9.4", "a1b2c3d", "github-actions", "seed-payment-194"),
-                ("gateway", "prod", "2.3.1", "e4f5a6b", "github-actions", "seed-gateway-231"),
-            ]
+            digest = hashlib.sha256(content.encode()).hexdigest()
             async with resources.db.begin() as conn:
-                for service, env, version, sha, source, external in now_deploys:
+                document_id = (
                     await conn.execute(
                         text(
                             """
-                            INSERT INTO deployments
-                                (org_id, service, env, version, commit_sha, deployed_at,
-                                 source, external_id, payload)
-                            VALUES (:org, :service, :env, :version, :sha, now() - interval '25 minutes',
-                                    :source, :external, '{}'::jsonb)
-                            ON CONFLICT (org_id, source, external_id) DO NOTHING
+                            INSERT INTO documents (org_id, kind, title, service, source_key, metadata)
+                            VALUES (:org, :kind, :title, :service, :key, CAST(:meta AS jsonb))
+                            ON CONFLICT (org_id, source_key) DO UPDATE SET title = EXCLUDED.title
+                            RETURNING id
                             """
                         ),
                         {
                             "org": settings.org_id,
+                            "kind": kind,
+                            "title": title,
                             "service": service,
-                            "env": env,
-                            "version": version,
-                            "sha": sha,
-                            "source": source,
-                            "external": external,
+                            "key": source_key,
+                            "meta": f'{{"sha256":"{digest}"}}',
                         },
                     )
-            print(f"seeded {len(now_deploys)} deployments")
+                ).scalar_one()
+                await conn.execute(
+                    text("DELETE FROM doc_chunks WHERE document_id = :id"), {"id": document_id}
+                )
+                for index, (piece, embedding) in enumerate(zip(pieces, embeddings, strict=True)):
+                    await conn.execute(
+                        text(
+                            """
+                            INSERT INTO doc_chunks
+                                (document_id, org_id, chunk_index, content, embedding)
+                            VALUES (:doc, :org, :idx, :content, CAST(:vec AS halfvec))
+                            """
+                        ),
+                        {
+                            "doc": document_id,
+                            "org": settings.org_id,
+                            "idx": index,
+                            "content": piece,
+                            "vec": "[" + ",".join(f"{v:.6f}" for v in embedding) + "]",
+                        },
+                    )
+            print(f"seeded {kind}: {title} ({len(pieces)} chunks)")
+
+        # Deployments make the "did this start after a release?" question answerable.
+        now_deploys = [
+            ("payment", "prod", "1.9.4", "a1b2c3d", "github-actions", "seed-payment-194"),
+            ("gateway", "prod", "2.3.1", "e4f5a6b", "github-actions", "seed-gateway-231"),
+        ]
+        async with resources.db.begin() as conn:
+            for service, env, version, sha, source, external in now_deploys:
+                await conn.execute(
+                    text(
+                        """
+                        INSERT INTO deployments
+                            (org_id, service, env, version, commit_sha, deployed_at,
+                             source, external_id, payload)
+                        VALUES (:org, :service, :env, :version, :sha, now() - interval '25 minutes',
+                                :source, :external, '{}'::jsonb)
+                        ON CONFLICT (org_id, source, external_id) DO NOTHING
+                        """
+                    ),
+                    {
+                        "org": settings.org_id,
+                        "service": service,
+                        "env": env,
+                        "version": version,
+                        "sha": sha,
+                        "source": source,
+                        "external": external,
+                    },
+                )
+        print(f"seeded {len(now_deploys)} deployments")
     finally:
+        await llm.aclose()
         await resources.aclose()
 
 

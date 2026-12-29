@@ -11,7 +11,7 @@ import asyncio
 import httpx
 from sqlalchemy import text
 
-from opslens.agent.llm import OllamaLLM
+from opslens.agent.llm import build_llm
 from opslens.agent.tools import ToolContext, search_runbooks
 from opslens.config import get_settings
 from opslens.ingest.vl import VictoriaLogs
@@ -82,11 +82,7 @@ async def main() -> None:
         assert status["status"] == "done", status
 
     resources = Resources.build(settings)
-    llm = OllamaLLM(
-        httpx.AsyncClient(base_url=settings.ollama_url, timeout=settings.llm_timeout_seconds),
-        settings.chat_model,
-        settings.embed_model,
-    )
+    llm = build_llm(settings)
     ctx = ToolContext(
         resources=resources,
         llm=llm,
@@ -129,7 +125,7 @@ async def main() -> None:
         assert not failures, f"retrieval missed: {failures}"
         print("OK: runbook uploaded through the API and retrievable both ways")
     finally:
-        await llm.http.aclose()
+        await llm.aclose()
         await resources.aclose()
 
 

@@ -1,6 +1,6 @@
 """M6 evaluation: does a real model produce grounded, resolvable answers?
 
-Runs three questions against a live API + Ollama, then scores:
+Runs three questions against a live API + configured LLM, then scores:
   - answered vs failed/cancelled
   - every citation resolves to stored evidence (GET /evidence/{id})
   - which evidence kinds were cited (log / spike / deploy / doc / trace)

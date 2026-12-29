@@ -22,8 +22,13 @@ class Settings(BaseSettings):
     # Auth: static bearer token for v1 (empty string disables the check).
     api_token: str = "dev-token"
 
-    # LLM (Ollama). bge-m3 is 1024-dim, matching doc_chunks.embedding halfvec(1024).
+    # "ollama" for local Ollama, "openai" for any OpenAI-compatible provider.
+    llm_provider: str = "ollama"
     ollama_url: str = "http://localhost:11434"
+    llm_base_url: str = ""
+    llm_api_key: str = ""
+    embed_base_url: str | None = None
+    embed_api_key: str | None = None
     chat_model: str = "qwen3:8b"
     embed_model: str = "bge-m3"
     embed_dim: int = 1024
@@ -33,6 +38,8 @@ class Settings(BaseSettings):
     max_steps: int = 8
     max_tool_calls: int = 14
     max_run_seconds: int = 300
+
+    checkpoint_pool_size: int = 5
 
 
 @lru_cache

@@ -72,10 +72,21 @@ async def create_run(incident_id: uuid.UUID, body: RunIn, request: Request) -> d
             )
         ).scalar_one()
 
-    task = asyncio.create_task(run_task(str(run_id), resources, request.app.state.llm))
-    RUN_TASKS[str(run_id)] = task
-    task.add_done_callback(lambda _: RUN_TASKS.pop(str(run_id), None))
+    launch_run(
+        str(run_id),
+        resources,
+        request.app.state.llm,
+        getattr(request.app.state, "checkpointer", None),
+    )
     return {"run_id": str(run_id), "status": "queued"}
+
+
+def launch_run(run_id: str, resources: Resources, llm: Any, checkpointer: Any = None) -> None:
+    if run_id in RUN_TASKS and not RUN_TASKS[run_id].done():
+        return
+    task = asyncio.create_task(run_task(run_id, resources, llm, checkpointer))
+    RUN_TASKS[run_id] = task
+    task.add_done_callback(lambda _: RUN_TASKS.pop(run_id, None))
 
 
 @router.get("/runs/{run_id}")

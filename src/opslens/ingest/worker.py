@@ -10,12 +10,11 @@ import socket
 from collections.abc import AsyncIterator
 from typing import Any
 
-import httpx
 import orjson
 from redis.exceptions import ResponseError
 from sqlalchemy import text
 
-from opslens.agent.llm import OllamaLLM
+from opslens.agent.llm import LLM, build_llm
 from opslens.config import Settings, get_settings
 from opslens.ingest.docs import chunk
 from opslens.ingest.parse import LineAssembler
@@ -121,7 +120,7 @@ def _doc_key(kind: str, service: str | None, title: str) -> str:
 
 
 async def process_knowledge_job(
-    resources: Resources, llm: OllamaLLM, job: dict[str, Any]
+    resources: Resources, llm: LLM, job: dict[str, Any]
 ) -> dict[str, int]:
     defaults = (job["stats"] or {}).get("defaults") or {}
     title = defaults.get("title") or job["object_key"].rsplit("/", 1)[-1]
@@ -146,6 +145,12 @@ async def process_knowledge_job(
     embeddings: list[list[float]] = []
     for start in range(0, len(pieces), EMBED_BATCH):
         embeddings.extend(await llm.embed(pieces[start : start + EMBED_BATCH]))
+    dims = {len(embedding) for embedding in embeddings}
+    if dims != {resources.settings.embed_dim}:
+        raise ValueError(
+            f"embedding model {resources.settings.embed_model!r} returned dimensions "
+            f"{sorted(dims)}, schema expects {resources.settings.embed_dim}"
+        )
 
     source_key = _doc_key(job["kind"], service, title)
     async with resources.db.begin() as conn:
@@ -229,7 +234,7 @@ async def _job(resources: Resources, job_id: str) -> dict[str, Any] | None:
 
 
 async def handle(
-    resources: Resources, vl: VictoriaLogs, llm: OllamaLLM, entry_id: str, fields: dict[str, str]
+    resources: Resources, vl: VictoriaLogs, llm: LLM, entry_id: str, fields: dict[str, str]
 ) -> None:
     job_id = fields.get("job_id")
     if not job_id:
@@ -269,8 +274,7 @@ async def run(settings: Settings | None = None) -> None:
     settings = settings or get_settings()
     resources = Resources.build(settings)
     vl = VictoriaLogs(resources.http)
-    ollama = httpx.AsyncClient(base_url=settings.ollama_url, timeout=settings.llm_timeout_seconds)
-    llm = OllamaLLM(ollama, settings.chat_model, settings.embed_model)
+    llm = build_llm(settings)
     try:
         try:
             await resources.redis.xgroup_create(STREAM, GROUP, id="0", mkstream=True)
@@ -297,8 +301,8 @@ async def run(settings: Settings | None = None) -> None:
                 log.exception("consumer loop error; retrying")
                 await asyncio.sleep(2)
     finally:
+        await llm.aclose()
         await resources.aclose()
-        await ollama.aclose()
 
 
 def main() -> None:

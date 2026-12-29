@@ -1,4 +1,4 @@
-"""Live model check: real Ollama through the API, streamed over SSE.
+"""Live model check: configured chat model through the API, streamed over SSE.
 
 Run after `scripts/smoke_ingest.py` and `scripts/seed_docs.py`:
     uv run python scripts/smoke_live.py

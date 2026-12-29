@@ -19,12 +19,16 @@ incident ──► agent loop ──► search_logs, fetch_trace ──► Victo
 
 - Docker (OrbStack or Docker Desktop)
 - [uv](https://docs.astral.sh/uv/)
-- [Ollama](https://ollama.com/) with two models:
+- A chat model with tool calling and an embedding model. Local [Ollama](https://ollama.com/) is the
+  default:
 
 ```bash
 ollama pull qwen3:8b     # chat and tool calling
 ollama pull bge-m3       # embeddings, 1024 dimensions
 ```
+
+Any OpenAI-compatible provider also works: set `LLM_PROVIDER=openai`, `LLM_BASE_URL`,
+`LLM_API_KEY`, `CHAT_MODEL` and `EMBED_MODEL` (plus optional `EMBED_BASE_URL` / `EMBED_API_KEY`).
 
 ## Quick start
 
@@ -94,6 +98,10 @@ checked afterwards: abbreviated ids resolve to the full uuid, invented ones beco
 Runs are bounded by a budget (8 steps, 14 tool calls, 300 seconds by default) and stop with a clear
 status when they hit it.
 
+Runs are LangGraph state graphs (`agent/graph.py`) checkpointed to Postgres per node, so an API
+restart resumes active runs. Retrieval tools use a LangChain `BaseRetriever`
+(`agent/retriever.py`) over the hybrid SQL search.
+
 ## Configuration
 
 All settings are environment variables; see `.env.example` for the local defaults.
@@ -107,16 +115,23 @@ All settings are environment variables; see `.env.example` for the local default
 | `S3_ENDPOINT_URL` | `http://localhost:8333` | internal endpoint |
 | `S3_PUBLIC_ENDPOINT_URL` | same as above | used for signing; must be reachable from the client |
 | `S3_BUCKET` | `opslens` | created at startup if missing |
+| `LLM_PROVIDER` | `ollama` | `ollama` or `openai` (any OpenAI-compatible endpoint) |
 | `OLLAMA_URL` | `http://localhost:11434` | in compose: `host.docker.internal:11434` |
+| `LLM_BASE_URL` | empty | required for `LLM_PROVIDER=openai`, e.g. `https://opencode.ai/zen/v1` |
+| `LLM_API_KEY` | empty | bearer token for the chat provider |
+| `EMBED_BASE_URL` | same as `LLM_BASE_URL` | optional separate embeddings endpoint |
+| `EMBED_API_KEY` | same as `LLM_API_KEY` | optional separate embeddings key |
 | `CHAT_MODEL` | `qwen3:8b` | |
 | `EMBED_MODEL` | `bge-m3` | must match `doc_chunks.embedding halfvec(1024)` |
+| `EMBED_DIM` | `1024` | expected embedding length; checked before insert |
+| `CHECKPOINT_POOL_SIZE` | `5` | psycopg pool size for LangGraph checkpoints |
 
 ## Layout
 
 ```
 src/opslens/
   api/      FastAPI: health, uploads, incidents, runs, SSE
-  agent/    LLM client, tools, evidence registry, the run loop
+  agent/    LLM client, LangGraph workflow + checkpoints, tools, retriever, evidence registry
   ingest/   parsers, redaction, VictoriaLogs client, Redis worker
   store/    shared clients
   web/      UI (plain HTML/CSS/JS, no build step)
@@ -139,6 +154,6 @@ uv run python scripts/smoke_ingest.py   # 5k log lines through ingest into Victo
 uv run python scripts/seed_docs.py      # runbook and postmortem chunks, plus demo deploys
 uv run python scripts/smoke_agent.py    # scripted model through the real loop
 uv run python scripts/smoke_knowledge.py  # upload a runbook, then retrieve it lexically and semantically
-uv run python scripts/eval_agent.py     # qwen3:8b, scores grounding and citation resolvability
+uv run python scripts/eval_agent.py     # live model, scores grounding and citation resolvability
 uv run python scripts/smoke_live.py     # one live run, printed end to end
 ```

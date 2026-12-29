@@ -12,6 +12,7 @@ import orjson
 from sqlalchemy import text
 
 from opslens.agent.llm import LLM
+from opslens.agent.retriever import HybridChunkRetriever
 from opslens.ingest.vl import VictoriaLogs
 from opslens.store.resources import Resources
 
@@ -211,59 +212,24 @@ async def search_past_incidents(ctx: ToolContext, query: str, k: int = 5) -> Too
 
 async def _search_docs(ctx: ToolContext, query: str, k: int, kinds: tuple[str, ...]) -> ToolResult:
     k = max(1, min(int(k), 10))
-    vector = (await ctx.llm.embed([query]))[0]
-    async with ctx.resources.db.connect() as conn:
-        rows = (
-            (
-                await conn.execute(
-                    text(
-                        """
-                    WITH sem AS (
-                        SELECT id,
-                            row_number() OVER (ORDER BY embedding <=> CAST(:vec AS halfvec)) AS rn
-                        FROM doc_chunks
-                        WHERE org_id = :org AND embedding IS NOT NULL
-                        ORDER BY embedding <=> CAST(:vec AS halfvec)
-                        LIMIT 50
-                    ), lex AS (
-                        SELECT id, row_number() OVER (
-                            ORDER BY ts_rank_cd(tsv, websearch_to_tsquery('english', :q)) DESC
-                        ) AS rn
-                        FROM doc_chunks
-                        WHERE org_id = :org AND tsv @@ websearch_to_tsquery('english', :q)
-                        LIMIT 50
-                    )
-                    SELECT c.id, c.content, d.title, d.kind, sum(1.0 / (60 + f.rn)) AS score
-                    FROM (SELECT id, rn FROM sem UNION ALL SELECT id, rn FROM lex) f
-                    JOIN doc_chunks c ON c.id = f.id
-                    JOIN documents d ON d.id = c.document_id
-                    WHERE d.kind = ANY(:kinds)
-                    GROUP BY c.id, c.content, d.title, d.kind
-                    ORDER BY score DESC
-                    LIMIT :k
-                    """
-                    ),
-                    {
-                        "vec": "[" + ",".join(f"{v:.6f}" for v in vector) + "]",
-                        "q": query,
-                        "org": ctx.org_id,
-                        "kinds": list(kinds),
-                        "k": k,
-                    },
-                )
-            )
-            .mappings()
-            .all()
-        )
-
+    retriever = HybridChunkRetriever(
+        resources=ctx.resources,
+        llm=ctx.llm,
+        org_id=ctx.org_id,
+        kinds=kinds,
+        k=k,
+    )
+    docs = await retriever.ainvoke(query)
     blocks = [
-        f"[{row['kind']}] {row['title']} (chunk {row['id']})\n{row['content']}" for row in rows
+        f"[{doc.metadata['kind']}] {doc.metadata['title']} "
+        f"(chunk {doc.metadata['id']})\n{doc.page_content}"
+        for doc in docs
     ]
     body = f"query: {query}\n" + ("\n\n---\n\n".join(blocks) if blocks else "no matching documents")
     return ToolResult(
         kind="doc",
         text=_trim(body),
-        ref={"query": query, "documents": [row["title"] for row in rows]},
+        ref={"query": query, "documents": [doc.metadata["title"] for doc in docs]},
         excerpt=blocks[0][:400] if blocks else "no matching documents",
     )
 
